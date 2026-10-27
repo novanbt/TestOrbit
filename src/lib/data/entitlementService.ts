@@ -7,6 +7,7 @@ import {
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase/client";
 import { UserBundleEnrollment, UserTestEntitlement, TestBundle } from "@/types";
+import { StoredAttempt } from "@/lib/firebase/firestoreService";
 import { resolveBundleTests } from "./bundleService";
 
 const BUNDLE_STORAGE_PREFIX = "testorbit_enrolled_bundles_";
@@ -15,6 +16,155 @@ const TEST_STORAGE_PREFIX = "testorbit_enrolled_tests_";
 // In-memory store for server actions and Node environments
 const inMemoryBundleStore = new Map<string, UserBundleEnrollment[]>();
 const inMemoryTestStore = new Map<string, UserTestEntitlement[]>();
+
+export interface UserOwnershipData {
+  ownedTestKeys: Set<string>; // test IDs and lowercase slugs
+  ownedBundleKeys: Set<string>; // bundle IDs and lowercase slugs
+  attemptsByTestKey: Map<string, StoredAttempt>; // keyed by testId and lowercase testSlug
+  recentAttempts: StoredAttempt[];
+  enrolledBundles: UserBundleEnrollment[];
+}
+
+/**
+ * Returns complete ownership metrics for a user: active bundle enrollments,
+ * direct test entitlements, and attempt history.
+ */
+export async function getUserOwnershipData(userId: string): Promise<UserOwnershipData> {
+  const ownedTestKeys = new Set<string>();
+  const ownedBundleKeys = new Set<string>();
+  const attemptsByTestKey = new Map<string, StoredAttempt>();
+  const recentAttempts: StoredAttempt[] = [];
+
+  if (!userId) {
+    return {
+      ownedTestKeys,
+      ownedBundleKeys,
+      attemptsByTestKey,
+      recentAttempts,
+      enrolledBundles: [],
+    };
+  }
+
+  // 1. Get user enrolled bundles
+  const enrolledBundles = await getUserEnrolledBundles(userId);
+  for (const bundle of enrolledBundles) {
+    if (bundle.status !== "active") continue;
+    if (bundle.bundleId) ownedBundleKeys.add(bundle.bundleId);
+    if (bundle.bundleSlug) ownedBundleKeys.add(bundle.bundleSlug.toLowerCase());
+
+    if (bundle.includedTestIds) {
+      for (const id of bundle.includedTestIds) {
+        if (id) ownedTestKeys.add(id);
+      }
+    }
+    if (bundle.includedTestSlugs) {
+      for (const slug of bundle.includedTestSlugs) {
+        if (slug) ownedTestKeys.add(slug.toLowerCase());
+      }
+    }
+  }
+
+  // 2. Direct test entitlements from in-memory
+  const memTests = inMemoryTestStore.get(userId) || [];
+  for (const t of memTests) {
+    if (t.status === "active") {
+      if (t.testId) ownedTestKeys.add(t.testId);
+      if (t.testSlug) ownedTestKeys.add(t.testSlug.toLowerCase());
+    }
+  }
+
+  // 3. Direct test entitlements from local storage
+  if (typeof window !== "undefined") {
+    try {
+      const cached = localStorage.getItem(TEST_STORAGE_PREFIX + userId);
+      if (cached) {
+        const parsed = JSON.parse(cached) as UserTestEntitlement[];
+        for (const t of parsed) {
+          if (t.status === "active") {
+            if (t.testId) ownedTestKeys.add(t.testId);
+            if (t.testSlug) ownedTestKeys.add(t.testSlug.toLowerCase());
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 4. Direct test entitlements from Firestore
+  if (isFirebaseConfigured && db) {
+    try {
+      const colRef = collection(db, "users", userId, "enrolledTests");
+      const snap = await getDocs(colRef);
+      if (!snap.empty) {
+        snap.forEach((d) => {
+          const t = d.data() as UserTestEntitlement;
+          if (t.status === "active") {
+            if (t.testId) ownedTestKeys.add(t.testId);
+            if (t.testSlug) ownedTestKeys.add(t.testSlug.toLowerCase());
+          }
+        });
+      }
+    } catch {}
+  }
+
+  // 5. Attempts from local storage
+  if (typeof window !== "undefined") {
+    try {
+      const cachedAttemptsStr = localStorage.getItem("testorbit_attempts_" + userId);
+      if (cachedAttemptsStr) {
+        const parsed = JSON.parse(cachedAttemptsStr) as StoredAttempt[];
+        for (const att of parsed) {
+          recentAttempts.push(att);
+        }
+      }
+    } catch {}
+  }
+
+  // 6. Attempts from Firestore if configured
+  if (isFirebaseConfigured && db) {
+    try {
+      const attemptsColRef = collection(db, "users", userId, "attempts");
+      const snap = await getDocs(attemptsColRef);
+      if (!snap.empty) {
+        snap.forEach((d) => {
+          const att = d.data() as StoredAttempt;
+          if (!recentAttempts.some((a) => a.id === att.id)) {
+            recentAttempts.push(att);
+          }
+        });
+      }
+    } catch {}
+  }
+
+  // Sort attempts by completedAt descending
+  recentAttempts.sort(
+    (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()
+  );
+
+  // Map each attempt to test keys (testId and lowercase slug)
+  for (const att of recentAttempts) {
+    if (att.testId) {
+      ownedTestKeys.add(att.testId);
+      if (!attemptsByTestKey.has(att.testId)) {
+        attemptsByTestKey.set(att.testId, att);
+      }
+    }
+    if (att.testSlug) {
+      const slugLower = att.testSlug.toLowerCase();
+      ownedTestKeys.add(slugLower);
+      if (!attemptsByTestKey.has(slugLower)) {
+        attemptsByTestKey.set(slugLower, att);
+      }
+    }
+  }
+
+  return {
+    ownedTestKeys,
+    ownedBundleKeys,
+    attemptsByTestKey,
+    recentAttempts,
+    enrolledBundles,
+  };
+}
 
 /**
  * Returns all active bundle enrollments for a given user.
@@ -97,7 +247,7 @@ export async function isUserEntitledToBundle(
 }
 
 /**
- * Checks if a user is entitled to an individual test (either individually or through an enrolled bundle).
+ * Checks if a user is entitled to an individual test (individually, via completed attempt, or through an enrolled bundle).
  */
 export async function isUserEntitledToTest(
   userId: string,
@@ -131,6 +281,18 @@ export async function isUserEntitledToTest(
         if (hasDirect) return true;
       }
     } catch {}
+
+    // Also check local storage attempts cache
+    try {
+      const attemptsStr = localStorage.getItem("testorbit_attempts_" + userId);
+      if (attemptsStr) {
+        const attempts = JSON.parse(attemptsStr) as StoredAttempt[];
+        const hasAttempt = attempts.some(
+          (att) => att.testId === testIdOrSlug || (att.testSlug && att.testSlug.toLowerCase() === targetLower)
+        );
+        if (hasAttempt) return true;
+      }
+    } catch {}
   }
 
   // 2. Check enrolled bundles
@@ -152,6 +314,22 @@ export async function isUserEntitledToTest(
         return data.status === "active";
       }
     } catch {}
+
+    // Also check Firestore user attempts collection
+    try {
+      const attemptsColRef = collection(db, "users", userId, "attempts");
+      const snap = await getDocs(attemptsColRef);
+      if (!snap.empty) {
+        let hasAttempt = false;
+        snap.forEach((d) => {
+          const data = d.data() as StoredAttempt;
+          if (data.testId === testIdOrSlug || (data.testSlug && data.testSlug.toLowerCase() === targetLower)) {
+            hasAttempt = true;
+          }
+        });
+        if (hasAttempt) return true;
+      }
+    } catch {}
   }
 
   return false;
@@ -168,6 +346,15 @@ export async function enrollUserInBundle(
 ): Promise<{ success: boolean; orderId: string; message: string }> {
   if (!userId || !bundle) {
     return { success: false, orderId: "", message: "Missing user or bundle details." };
+  }
+
+  const alreadyEnrolled = await isUserEntitledToBundle(userId, bundle.id);
+  if (alreadyEnrolled) {
+    return {
+      success: true,
+      orderId: "existing_entitlement",
+      message: `You already own ${bundle.title}. Full access is already unlocked!`,
+    };
   }
 
   const userProfile =
@@ -394,6 +581,15 @@ export async function enrollUserInTest(
 ): Promise<{ success: boolean; orderId: string; message: string }> {
   if (!userId || !test) {
     return { success: false, orderId: "", message: "Missing user or test details." };
+  }
+
+  const alreadyEntitled = await isUserEntitledToTest(userId, test.id);
+  if (alreadyEntitled) {
+    return {
+      success: true,
+      orderId: "existing_entitlement",
+      message: `You already own ${test.title}. Full access is already unlocked!`,
+    };
   }
 
   const userProfile =

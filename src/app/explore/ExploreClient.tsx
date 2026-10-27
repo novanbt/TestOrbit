@@ -21,6 +21,8 @@ import { getAllTests } from "@/data/tests";
 import { getAllTestSeries } from "@/data/test-series";
 import { filterMarketplaceItems, MarketplaceItem } from "@/data/marketplace";
 import { MockTest, TestBundle, FilterState, ProductTypeFilter, SortOption } from "@/types";
+import { useAuth } from "@/context/AuthContext";
+import { getUserOwnershipData, UserOwnershipData } from "@/lib/data/entitlementService";
 
 interface ExploreClientProps {
   initialTests?: MockTest[];
@@ -90,6 +92,43 @@ export default function ExploreClient({ initialTests, initialSeries }: ExploreCl
       });
     });
   }, [initialTests, initialSeries]);
+
+  const { user } = useAuth();
+  const [ownershipData, setOwnershipData] = useState<UserOwnershipData>({
+    ownedTestKeys: new Set(),
+    ownedBundleKeys: new Set(),
+    attemptsByTestKey: new Map(),
+    recentAttempts: [],
+    enrolledBundles: [],
+  });
+
+  useEffect(() => {
+    if (!user?.id) {
+      setOwnershipData({
+        ownedTestKeys: new Set(),
+        ownedBundleKeys: new Set(),
+        attemptsByTestKey: new Map(),
+        recentAttempts: [],
+        enrolledBundles: [],
+      });
+      return;
+    }
+
+    let isMounted = true;
+    const loadOwnership = () => {
+      getUserOwnershipData(user.id).then((data) => {
+        if (isMounted) setOwnershipData(data);
+      });
+    };
+
+    loadOwnership();
+
+    window.addEventListener("testorbit_entitlements_updated", loadOwnership);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("testorbit_entitlements_updated", loadOwnership);
+    };
+  }, [user?.id]);
 
 
 
@@ -420,14 +459,35 @@ export default function ExploreClient({ initialTests, initialSeries }: ExploreCl
               {filteredItems.map((item) => {
                 if (item.type === "series") {
                   const seriesData = allSeries.find((s) => s.id === item.id);
-                  return seriesData ? (
-                    <TestSeriesCard key={item.id} series={seriesData} />
-                  ) : null;
+                  if (!seriesData) return null;
+                  const isOwned =
+                    ownershipData.ownedBundleKeys.has(seriesData.id) ||
+                    ownershipData.ownedBundleKeys.has(seriesData.slug.toLowerCase());
+                  return (
+                    <TestSeriesCard
+                      key={item.id}
+                      series={seriesData}
+                      isOwned={isOwned}
+                    />
+                  );
                 } else {
                   const testData = allTests.find((t) => t.id === item.id);
-                  return testData ? (
-                    <TestCard key={item.id} test={testData} />
-                  ) : null;
+                  if (!testData) return null;
+                  const isOwned =
+                    ownershipData.ownedTestKeys.has(testData.id) ||
+                    ownershipData.ownedTestKeys.has(testData.slug.toLowerCase());
+                  const latestAttempt =
+                    ownershipData.attemptsByTestKey.get(testData.id) ||
+                    ownershipData.attemptsByTestKey.get(testData.slug.toLowerCase()) ||
+                    null;
+                  return (
+                    <TestCard
+                      key={item.id}
+                      test={testData}
+                      isOwned={isOwned}
+                      latestAttempt={latestAttempt}
+                    />
+                  );
                 }
               })}
             </div>

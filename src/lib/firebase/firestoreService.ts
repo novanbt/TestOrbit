@@ -81,6 +81,25 @@ export async function saveUserAttempt(
     const existing: StoredAttempt[] = existingStr ? JSON.parse(existingStr) : [];
     existing.unshift(attemptData);
     localStorage.setItem(localKey, JSON.stringify(existing.slice(0, 50)));
+
+    // Also register active test entitlement in local storage so it immediately reflects as owned
+    const testKey = "testorbit_enrolled_tests_" + userId;
+    const prevTestsStr = localStorage.getItem(testKey);
+    const prevTests = prevTestsStr ? JSON.parse(prevTestsStr) : [];
+    if (!prevTests.some((t: { testId?: string; testSlug?: string }) => t.testId === test.id || (t.testSlug && t.testSlug.toLowerCase() === test.slug.toLowerCase()))) {
+      prevTests.push({
+        id: test.id,
+        userId,
+        testId: test.id,
+        testSlug: test.slug,
+        source: "individual",
+        grantedAt: now,
+        status: "active",
+      });
+      localStorage.setItem(testKey, JSON.stringify(prevTests));
+    }
+
+    window.dispatchEvent(new Event("testorbit_entitlements_updated"));
   } catch (err) {
     console.warn("Failed to cache attempt to localStorage:", err);
   }
@@ -94,6 +113,22 @@ export async function saveUserAttempt(
         ...attemptData,
         createdAt: now,
       });
+
+      // Also persist direct test entitlement in Firestore
+      const testEntitlementRef = doc(db, "users", userId, "enrolledTests", test.id);
+      await setDoc(
+        testEntitlementRef,
+        {
+          id: test.id,
+          userId,
+          testId: test.id,
+          testSlug: test.slug,
+          source: "individual",
+          grantedAt: now,
+          status: "active",
+        },
+        { merge: true }
+      ).catch((e) => console.warn("Failed to mirror test entitlement:", e));
 
       // Also mirror to global attempts collection for administrative dashboards
       const globalAttemptRef = doc(db, "attempts", attemptId);

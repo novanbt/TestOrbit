@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Search, Layers, BookOpen, ArrowRight, Filter } from "lucide-react";
 import { TestBundle, Category } from "@/types";
 import { TestSeriesCard } from "@/components/marketplace/TestSeriesCard";
+import { useAuth } from "@/context/AuthContext";
+import { getUserOwnershipData, UserOwnershipData } from "@/lib/data/entitlementService";
 
 interface SeriesCatalogClientProps {
   bundles: TestBundle[];
@@ -15,8 +17,43 @@ export default function SeriesCatalogClient({
   bundles,
   categories,
 }: SeriesCatalogClientProps) {
+  const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
+  const [ownershipData, setOwnershipData] = useState<UserOwnershipData>({
+    ownedTestKeys: new Set(),
+    ownedBundleKeys: new Set(),
+    attemptsByTestKey: new Map(),
+    recentAttempts: [],
+    enrolledBundles: [],
+  });
+
+  React.useEffect(() => {
+    if (!user?.id) {
+      setOwnershipData({
+        ownedTestKeys: new Set(),
+        ownedBundleKeys: new Set(),
+        attemptsByTestKey: new Map(),
+        recentAttempts: [],
+        enrolledBundles: [],
+      });
+      return;
+    }
+
+    let isMounted = true;
+    const loadOwnership = () => {
+      getUserOwnershipData(user.id).then((data) => {
+        if (isMounted) setOwnershipData(data);
+      });
+    };
+
+    loadOwnership();
+    window.addEventListener("testorbit_entitlements_updated", loadOwnership);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("testorbit_entitlements_updated", loadOwnership);
+    };
+  }, [user?.id]);
 
   const filteredBundles = useMemo(() => {
     return bundles.filter((b) => {
@@ -102,9 +139,18 @@ export default function SeriesCatalogClient({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredBundles.map((bundle) => (
-            <TestSeriesCard key={bundle.id} series={bundle} />
-          ))}
+          {filteredBundles.map((bundle) => {
+            const isOwned =
+              ownershipData.ownedBundleKeys.has(bundle.id) ||
+              ownershipData.ownedBundleKeys.has(bundle.slug.toLowerCase());
+            return (
+              <TestSeriesCard
+                key={bundle.id}
+                series={bundle}
+                isOwned={isOwned}
+              />
+            );
+          })}
         </div>
       )}
     </div>

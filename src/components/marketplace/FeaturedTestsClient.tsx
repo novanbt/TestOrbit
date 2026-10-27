@@ -3,13 +3,23 @@
 import React, { useState, useEffect } from "react";
 import { MockTest } from "@/types";
 import { TestCard } from "./TestCard";
+import { useAuth } from "@/context/AuthContext";
+import { getUserOwnershipData, UserOwnershipData } from "@/lib/data/entitlementService";
 
 interface FeaturedTestsClientProps {
   initialTests: MockTest[];
 }
 
 export function FeaturedTestsClient({ initialTests }: FeaturedTestsClientProps) {
+  const { user } = useAuth();
   const [tests, setTests] = useState<MockTest[]>(initialTests !== undefined ? initialTests : []);
+  const [ownershipData, setOwnershipData] = useState<UserOwnershipData>({
+    ownedTestKeys: new Set(),
+    ownedBundleKeys: new Set(),
+    attemptsByTestKey: new Map(),
+    recentAttempts: [],
+    enrolledBundles: [],
+  });
 
   useEffect(() => {
     if (initialTests !== undefined) {
@@ -26,6 +36,33 @@ export function FeaturedTestsClient({ initialTests }: FeaturedTestsClientProps) 
     });
   }, [initialTests]);
 
+  useEffect(() => {
+    if (!user?.id) {
+      setOwnershipData({
+        ownedTestKeys: new Set(),
+        ownedBundleKeys: new Set(),
+        attemptsByTestKey: new Map(),
+        recentAttempts: [],
+        enrolledBundles: [],
+      });
+      return;
+    }
+
+    let isMounted = true;
+    const loadOwnership = () => {
+      getUserOwnershipData(user.id).then((data) => {
+        if (isMounted) setOwnershipData(data);
+      });
+    };
+
+    loadOwnership();
+    window.addEventListener("testorbit_entitlements_updated", loadOwnership);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("testorbit_entitlements_updated", loadOwnership);
+    };
+  }, [user?.id]);
+
   if (tests.length === 0) {
     return (
       <div className="text-center py-12 px-4 rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
@@ -37,9 +74,23 @@ export function FeaturedTestsClient({ initialTests }: FeaturedTestsClientProps) 
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-      {tests.map((test) => (
-        <TestCard key={test.id} test={test} />
-      ))}
+      {tests.map((test) => {
+        const isOwned =
+          ownershipData.ownedTestKeys.has(test.id) ||
+          ownershipData.ownedTestKeys.has(test.slug.toLowerCase());
+        const latestAttempt =
+          ownershipData.attemptsByTestKey.get(test.id) ||
+          ownershipData.attemptsByTestKey.get(test.slug.toLowerCase()) ||
+          null;
+        return (
+          <TestCard
+            key={test.id}
+            test={test}
+            isOwned={isOwned}
+            latestAttempt={latestAttempt}
+          />
+        );
+      })}
     </div>
   );
 }

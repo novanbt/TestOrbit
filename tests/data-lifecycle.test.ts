@@ -22,6 +22,7 @@ import {
   isUserEntitledToBundle,
   isUserEntitledToTest,
   getUserEnrolledBundles,
+  getUserOwnershipData,
 } from "../src/lib/data/entitlementService";
 
 describe("TestOrbit Full Data Architecture & Backend Lifecycle Tests", () => {
@@ -198,5 +199,36 @@ describe("TestOrbit Full Data Architecture & Backend Lifecycle Tests", () => {
 
     const isEntitled = await isUserEntitledToTest(userId, "sat-math-level-2");
     assert.equal(isEntitled, true, "User should be entitled to individual test");
+
+    // Attempting duplicate enrollment should be idempotent and prevent multiple charges
+    const dupRes = await enrollUserInTest(userId, testItem);
+    assert.ok(dupRes.success, "Duplicate enrollment should return success without double charging");
+    assert.equal(dupRes.orderId, "existing_entitlement", "Should return existing entitlement ID");
+  });
+
+  test("6. User Ownership Resolution & Attempt History Across Marketplace", async () => {
+    const userId = "candidate-irene-mock-123";
+    const testItem = {
+      id: "test-cbse-10-physics",
+      slug: "class-10-physics-full-syllabus-mock-test",
+      title: "Class 10 Physics Full Syllabus Mock Test",
+      priceInPaise: 0,
+    };
+
+    // User enrolls in the test
+    await enrollUserInTest(userId, testItem, {
+      email: "irene@example.com",
+      name: "Irene",
+    });
+
+    const ownership = await getUserOwnershipData(userId);
+    assert.ok(ownership.ownedTestKeys.has("test-cbse-10-physics"), "Should flag test ID as owned");
+    assert.ok(
+      ownership.ownedTestKeys.has("class-10-physics-full-syllabus-mock-test"),
+      "Should flag test slug as owned"
+    );
+
+    const isEntitled = await isUserEntitledToTest(userId, "class-10-physics-full-syllabus-mock-test");
+    assert.equal(isEntitled, true, "User Irene should be entitled to the test");
   });
 });

@@ -15,6 +15,7 @@ import {
   Info,
   Layers,
   ArrowRight,
+  RotateCcw,
 } from "lucide-react";
 import { MockTest, TestBundle, BundleIncludedTestItem } from "@/types";
 import { Badge } from "@/components/ui/Badge";
@@ -22,7 +23,9 @@ import { Button } from "@/components/ui/Button";
 import { Breadcrumbs } from "@/components/ui/Breadcrumbs";
 import { formatPriceInRupees, formatDuration } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
-import { isUserEntitledToTest } from "@/lib/data/entitlementService";
+import { isUserEntitledToTest, enrollUserInTest } from "@/lib/data/entitlementService";
+import { enrollInTestServerAction } from "@/app/actions/bundleActions";
+import { StoredAttempt, getUserDashboardData } from "@/lib/firebase/firestoreService";
 import { getAllCanonicalPublishedBundles, fetchCanonicalPublishedBundles } from "@/lib/data/bundleService";
 
 interface TestDetailsClientProps {
@@ -37,6 +40,8 @@ export default function TestDetailsClient({ test: propTest, initialTest }: TestD
   const [bundles, setBundles] = useState<TestBundle[]>(getAllCanonicalPublishedBundles());
   const [copied, setCopied] = useState(false);
   const [isEntitled, setIsEntitled] = useState(false);
+  const [previousAttempt, setPreviousAttempt] = useState<StoredAttempt | null>(null);
+  const [isEnrolling, setIsEnrolling] = useState(false);
 
   useEffect(() => {
     fetchCanonicalPublishedBundles().then((fresh) => {
@@ -45,10 +50,43 @@ export default function TestDetailsClient({ test: propTest, initialTest }: TestD
   }, []);
 
   useEffect(() => {
-    if (user?.id) {
-      isUserEntitledToTest(user.id, baseTest.id).then(setIsEntitled);
+    if (!user?.id) {
+      setIsEntitled(false);
+      setPreviousAttempt(null);
+      return;
     }
-  }, [user?.id, baseTest.id]);
+
+    let isMounted = true;
+    const targetKey = baseTest.id || baseTest.slug;
+
+    const checkStatus = async () => {
+      const entitled = await isUserEntitledToTest(user.id, targetKey);
+      if (isMounted) setIsEntitled(entitled);
+
+      const data = await getUserDashboardData(user.id);
+      if (isMounted && data.recentAttempts) {
+        const att = data.recentAttempts.find(
+          (a) =>
+            a.testId === baseTest.id ||
+            a.testId === test.id ||
+            (baseTest.slug && a.testSlug.toLowerCase() === baseTest.slug.toLowerCase()) ||
+            (test.slug && a.testSlug.toLowerCase() === test.slug.toLowerCase())
+        );
+        if (att) {
+          setPreviousAttempt(att);
+          setIsEntitled(true);
+        }
+      }
+    };
+
+    checkStatus();
+
+    window.addEventListener("testorbit_entitlements_updated", checkStatus);
+    return () => {
+      isMounted = false;
+      window.removeEventListener("testorbit_entitlements_updated", checkStatus);
+    };
+  }, [user?.id, baseTest.id, baseTest.slug, test.id, test.slug]);
 
   const parentBundle = React.useMemo(() => {
     return bundles.find(
@@ -82,6 +120,20 @@ export default function TestDetailsClient({ test: propTest, initialTest }: TestD
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
+  };
+
+  const handleEnrollTest = async () => {
+    if (!user) return;
+    setIsEnrolling(true);
+    await enrollInTestServerAction(user.id, test.id || test.slug);
+    await enrollUserInTest(user.id, {
+      id: test.id,
+      slug: test.slug,
+      title: test.title,
+      priceInPaise: test.priceInPaise,
+    });
+    setIsEntitled(true);
+    setIsEnrolling(false);
   };
 
   return (
@@ -249,24 +301,57 @@ export default function TestDetailsClient({ test: propTest, initialTest }: TestD
           <div className="sticky top-24 p-6 bg-white border border-slate-200 rounded-xl shadow-xs space-y-5">
             <div>
               <span className="text-xs text-slate-400 font-medium block">
-                Standard Enrolment
+                {isEntitled ? "Access Status" : "Standard Enrolment"}
               </span>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-3xl font-extrabold text-slate-900">
-                  {formatPriceInRupees(test.priceInPaise)}
-                </span>
-                {test.isFree && (
-                  <Badge variant="success" size="sm">
-                    Free Trial Mock
-                  </Badge>
-                )}
-              </div>
+              {isEntitled ? (
+                <div className="flex items-center gap-2 mt-1">
+                  <span className="text-2xl font-extrabold text-emerald-700 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0" />
+                    Owned & Active
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-3xl font-extrabold text-slate-900">
+                    {formatPriceInRupees(test.priceInPaise)}
+                  </span>
+                  {test.isFree && (
+                    <Badge variant="success" size="sm">
+                      Free Trial Mock
+                    </Badge>
+                  )}
+                </div>
+              )}
               <p className="text-[11px] text-slate-500 mt-1">
-                Inclusive of all question papers & detailed solutions.
+                {isEntitled
+                  ? "You have full unlimited access to this mock examination."
+                  : "Inclusive of all question papers & detailed solutions."}
               </p>
             </div>
 
-            {isEntitled && (
+            {/* Previous attempt history card */}
+            {previousAttempt && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-800 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    Previous Attempt Recorded
+                  </span>
+                  <span className="text-[11px] text-emerald-700 font-medium">
+                    {new Date(previousAttempt.completedAt).toLocaleDateString()}
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 text-xs text-emerald-900 pt-0.5">
+                  <span>Score: <strong>{previousAttempt.marksScored}/{previousAttempt.maxMarks}</strong></span>
+                  <span>•</span>
+                  <span>Accuracy: <strong className="text-emerald-700">{previousAttempt.accuracyPercentage}%</strong></span>
+                  <span>•</span>
+                  <span>{Math.round(previousAttempt.timeTakenSeconds / 60)} mins</span>
+                </div>
+              </div>
+            )}
+
+            {isEntitled && !previousAttempt && (
               <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-center">
                 <span className="text-xs font-bold text-emerald-800 block">
                   ✓ Full Access Unlocked
@@ -299,17 +384,50 @@ export default function TestDetailsClient({ test: propTest, initialTest }: TestD
 
             {/* Purchase / Start Test CTA */}
             <div className="space-y-2.5">
-              {user ? (
+              {isEntitled ? (
                 <Link href={`/tests/${test.slug}/take`} className="block">
                   <Button
                     variant="primary"
                     size="md"
+                    className="w-full h-11 px-3 text-xs sm:text-sm font-semibold gap-2 whitespace-nowrap shadow-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    {previousAttempt ? (
+                      <>
+                        <RotateCcw className="w-4 h-4 flex-shrink-0" />
+                        <span>Retake Mock Test</span>
+                      </>
+                    ) : (
+                      <>
+                        <BookOpen className="w-4 h-4 flex-shrink-0" />
+                        <span>Start Mock Test</span>
+                      </>
+                    )}
+                  </Button>
+                </Link>
+              ) : user ? (
+                test.isFree ? (
+                  <Link href={`/tests/${test.slug}/take`} className="block">
+                    <Button
+                      variant="primary"
+                      size="md"
+                      className="w-full h-11 px-3 text-xs sm:text-sm font-semibold gap-2 whitespace-nowrap shadow-xs bg-indigo-600 hover:bg-indigo-700 text-white"
+                    >
+                      <BookOpen className="w-4 h-4 flex-shrink-0" />
+                      <span>Start Free Mock</span>
+                    </Button>
+                  </Link>
+                ) : (
+                  <Button
+                    variant="primary"
+                    size="md"
+                    disabled={isEnrolling}
+                    onClick={handleEnrollTest}
                     className="w-full h-11 px-3 text-xs sm:text-sm font-semibold gap-2 whitespace-nowrap shadow-xs bg-indigo-600 hover:bg-indigo-700 text-white"
                   >
                     <BookOpen className="w-4 h-4 flex-shrink-0" />
-                    <span>{test.isFree ? "Start Free Mock" : "Start Mock Test"}</span>
+                    <span>{isEnrolling ? "Unlocking Access..." : `Buy Test (${formatPriceInRupees(test.priceInPaise)})`}</span>
                   </Button>
-                </Link>
+                )
               ) : (
                 <div className="space-y-2">
                   <Link
