@@ -11,6 +11,7 @@ import {
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase/client";
 import { ensureAdminAuthenticated } from "@/lib/firebase/serverAuth";
+import { stripUndefined } from "@/lib/utils";
 import { MockTest, TestQuestion } from "@/types";
 import { MOCK_TESTS, FEATURED_TEST_SLUGS } from "@/data/baseTests";
 import { CURATED_QUESTION_BANK } from "@/data/question-bank";
@@ -19,7 +20,7 @@ import { CURATED_QUESTION_BANK } from "@/data/question-bank";
 const canonicalRegistry = new Map<string, MockTest>();
 const questionsRegistry = new Map<string, TestQuestion[]>();
 let isInitialized = false;
-let isSyncingFirestore = false;
+let syncPromise: Promise<void> | null = null;
 
 // Persistent deletion tracking
 let allBaseDeleted = true;
@@ -73,75 +74,84 @@ export function initRegistry() {
  * respecting the catalog manifest state (deleted items or all base deleted).
  */
 export async function syncFromFirestore(): Promise<void> {
-  if (!isFirebaseConfigured || !db || isSyncingFirestore) return;
-  isSyncingFirestore = true;
+  if (!isFirebaseConfigured || !db) return;
+  if (syncPromise) return syncPromise;
 
-  try {
-    // 1. Fetch catalog manifest state from Firestore
+  const firestoreDb = db;
+  syncPromise = (async () => {
     try {
-      const manifestDoc = await getDoc(doc(db, "tests", "_catalog_state"));
-      if (manifestDoc.exists()) {
-        const mData = manifestDoc.data();
-        if (mData?.allBaseDeleted !== undefined) {
-          allBaseDeleted = Boolean(mData.allBaseDeleted);
-        } else {
-          allBaseDeleted = true;
+      // 1. Fetch catalog manifest state from Firestore (authoritative)
+      try {
+        const manifestDoc = await getDoc(doc(firestoreDb, "tests", "_catalog_state"));
+        if (manifestDoc.exists()) {
+          const mData = manifestDoc.data();
+          allBaseDeleted = mData?.allBaseDeleted !== undefined ? Boolean(mData.allBaseDeleted) : true;
+          deletedSlugs.clear();
+          deletedIds.clear();
+          if (Array.isArray(mData?.deletedSlugs)) {
+            mData.deletedSlugs.forEach((s: string) => deletedSlugs.add(s.toLowerCase()));
+          }
+          if (Array.isArray(mData?.deletedIds)) {
+            mData.deletedIds.forEach((id: string) => deletedIds.add(id));
+          }
+          syncLocalCache();
         }
-        if (Array.isArray(mData?.deletedSlugs)) {
-          mData.deletedSlugs.forEach((s: string) => deletedSlugs.add(s.toLowerCase()));
-        }
-        if (Array.isArray(mData?.deletedIds)) {
-          mData.deletedIds.forEach((id: string) => deletedIds.add(id));
-        }
-        syncLocalCache();
+      } catch (err) {
+        console.warn("[testService] Catalog manifest sync notice:", err);
       }
-    } catch (err) {
-      console.warn("[testService] Catalog manifest sync notice:", err);
-    }
 
-    // 2. Purge any deleted tests from the registry
-    for (const [key, test] of canonicalRegistry.entries()) {
-      if (deletedSlugs.has(test.slug.toLowerCase()) || (test.id && deletedIds.has(test.id))) {
-        canonicalRegistry.delete(key);
-      }
-    }
+      // 2. Load all active tests from Firestore tests collection and reconcile registry
+      const testsCol = collection(firestoreDb, "tests");
+      const snap = await getDocs(testsCol);
+      const activeIds = new Set<string>();
+      const activeSlugs = new Set<string>();
 
-    // 3. Load all active tests from Firestore tests collection
-    const testsCol = collection(db, "tests");
-    const snap = await getDocs(testsCol);
-    if (!snap.empty) {
       snap.forEach((d) => {
         if (d.id === "_catalog_state") return; // Metadata doc, not a mock test
         const item = d.data() as MockTest;
         if (item && item.slug) {
           const slugLower = item.slug.toLowerCase();
           if (!deletedSlugs.has(slugLower) && (!item.id || !deletedIds.has(item.id))) {
+            activeSlugs.add(slugLower);
+            if (item.id) activeIds.add(item.id);
             canonicalRegistry.set(item.slug, item);
             canonicalRegistry.set(slugLower, item);
             if (item.id) canonicalRegistry.set(item.id, item);
           }
         }
       });
-    }
 
-    // 4. Load questions
-    try {
-      const qSnap = await getDocs(collection(db, "test_questions"));
-      if (!qSnap.empty) {
-        qSnap.forEach((d) => {
-          const data = d.data() as { questions?: TestQuestion[] };
-          if (data && Array.isArray(data.questions)) {
-            questionsRegistry.set(d.id, data.questions);
-            questionsRegistry.set(d.id.toLowerCase(), data.questions);
-          }
-        });
+      // Purge any deleted or stale tests from the in-memory registry
+      for (const [key, test] of canonicalRegistry.entries()) {
+        const sLower = test.slug.toLowerCase();
+        const isDeleted = deletedSlugs.has(sLower) || (test.id && deletedIds.has(test.id));
+        const missingFromFirestore = !activeSlugs.has(sLower) && (!test.id || !activeIds.has(test.id));
+        if (isDeleted || missingFromFirestore) {
+          canonicalRegistry.delete(key);
+        }
       }
-    } catch {}
-  } catch (err) {
-    console.warn("[testService] Background Firestore sync notice:", err);
-  } finally {
-    isSyncingFirestore = false;
-  }
+
+      // 3. Load questions
+      try {
+        const qSnap = await getDocs(collection(firestoreDb, "test_questions"));
+        if (!qSnap.empty) {
+          qSnap.forEach((d) => {
+            const data = d.data() as { questions?: TestQuestion[] };
+            if (data && Array.isArray(data.questions)) {
+              questionsRegistry.set(d.id, data.questions);
+              questionsRegistry.set(d.id.toLowerCase(), data.questions);
+            }
+          });
+        }
+      } catch {}
+    } catch (err) {
+      console.warn("[testService] Background Firestore sync notice:", err);
+    } finally {
+      syncPromise = null;
+    }
+  })();
+
+  return syncPromise;
 }
 
 /**
@@ -183,9 +193,14 @@ export async function fetchCanonicalTestBySlug(slug: string, requirePublished: b
   if (!slug) return undefined;
   const clean = slug.trim().toLowerCase();
 
+  await syncFromFirestore();
+
   if (deletedSlugs.has(clean)) {
     return undefined;
   }
+
+  const fromRegistry = getCanonicalTestBySlug(slug, requirePublished);
+  if (fromRegistry) return fromRegistry;
 
   if (isFirebaseConfigured && db) {
     try {
@@ -197,7 +212,7 @@ export async function fetchCanonicalTestBySlug(slug: string, requirePublished: b
       }
       if (!snap.empty) {
         const item = snap.docs[0].data() as MockTest;
-        if (item && item.slug) {
+        if (item && item.slug && !deletedSlugs.has(item.slug.toLowerCase()) && (!item.id || !deletedIds.has(item.id))) {
           canonicalRegistry.set(item.slug, item);
           canonicalRegistry.set(item.slug.toLowerCase(), item);
           if (item.id) canonicalRegistry.set(item.id, item);
@@ -211,8 +226,7 @@ export async function fetchCanonicalTestBySlug(slug: string, requirePublished: b
     }
   }
 
-  await syncFromFirestore();
-  return getCanonicalTestBySlug(slug, requirePublished);
+  return undefined;
 }
 
 /**
@@ -304,39 +318,49 @@ export async function saveCanonicalTest(test: MockTest): Promise<MockTest> {
     test.id = "test-" + Date.now().toString(36) + "-" + Math.random().toString(36).substring(2, 6);
   }
 
-  const payload: MockTest = {
+  const normalizedSlug = test.slug.trim().toLowerCase();
+  const payload = stripUndefined<MockTest>({
     ...test,
+    slug: normalizedSlug,
     updatedAt: new Date().toISOString(),
-  };
+  });
 
-  const slugLower = payload.slug.toLowerCase();
-  deletedSlugs.delete(slugLower);
+  // If this test's slug changed, purge any stale slug keys pointing to the same ID
+  for (const [key, existing] of canonicalRegistry.entries()) {
+    if (existing.id === payload.id && existing.slug.toLowerCase() !== normalizedSlug) {
+      canonicalRegistry.delete(key);
+    }
+  }
+
+  deletedSlugs.delete(normalizedSlug);
   deletedIds.delete(payload.id);
 
   canonicalRegistry.set(payload.slug, payload);
-  canonicalRegistry.set(slugLower, payload);
+  canonicalRegistry.set(normalizedSlug, payload);
   canonicalRegistry.set(payload.id, payload);
   syncLocalCache();
 
   if (isFirebaseConfigured && db) {
-    try {
-      await ensureAdminAuthenticated();
-      const docRef = doc(db, "tests", payload.id);
-      await setDoc(docRef, payload);
-
-      await setDoc(
-        doc(db, "tests", "_catalog_state"),
-        {
-          allBaseDeleted,
-          deletedSlugs: Array.from(deletedSlugs),
-          deletedIds: Array.from(deletedIds),
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    } catch (err) {
-      console.warn("[testService] Firestore write warning:", err);
+    if (typeof window === "undefined") {
+      const authed = await ensureAdminAuthenticated();
+      if (!authed) {
+        throw new Error("Firebase administrator authentication failed. Cannot save test.");
+      }
     }
+
+    const docRef = doc(db, "tests", payload.id);
+    await setDoc(docRef, payload);
+
+    await setDoc(
+      doc(db, "tests", "_catalog_state"),
+      {
+        allBaseDeleted,
+        deletedSlugs: Array.from(deletedSlugs),
+        deletedIds: Array.from(deletedIds),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
   }
 
   return payload;
@@ -377,26 +401,48 @@ export async function deleteCanonicalTest(id: string, slug?: string): Promise<vo
   syncLocalCache();
 
   if (isFirebaseConfigured && db) {
-    try {
-      await ensureAdminAuthenticated();
-      if (effectiveId && effectiveId !== "_catalog_state") {
-        await deleteDoc(doc(db, "tests", effectiveId)).catch(() => {});
+    if (typeof window === "undefined") {
+      const authed = await ensureAdminAuthenticated();
+      if (!authed) {
+        throw new Error("Firebase administrator authentication failed. Cannot delete test.");
       }
-      await deleteDoc(doc(db, "test_questions", effectiveSlug)).catch(() => {});
-
-      await setDoc(
-        doc(db, "tests", "_catalog_state"),
-        {
-          allBaseDeleted,
-          deletedSlugs: Array.from(deletedSlugs),
-          deletedIds: Array.from(deletedIds),
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    } catch (err) {
-      console.warn("[testService] Firestore delete warning:", err);
     }
+
+    if (effectiveId && effectiveId !== "_catalog_state") {
+      await deleteDoc(doc(db, "tests", effectiveId));
+    }
+
+    // Also delete any Firestore docs whose stored id/slug matches (in case doc ID != item.id)
+    const bySlugSnap = await getDocs(query(collection(db, "tests"), where("slug", "==", slugLower)));
+    for (const d of bySlugSnap.docs) {
+      if (d.id !== "_catalog_state") {
+        await deleteDoc(d.ref);
+      }
+    }
+    if (effectiveId && effectiveId !== "_catalog_state") {
+      const byIdSnap = await getDocs(query(collection(db, "tests"), where("id", "==", effectiveId)));
+      for (const d of byIdSnap.docs) {
+        if (d.id !== "_catalog_state") {
+          await deleteDoc(d.ref);
+        }
+      }
+    }
+
+    await deleteDoc(doc(db, "test_questions", slugLower)).catch(() => {});
+    if (effectiveSlug !== slugLower) {
+      await deleteDoc(doc(db, "test_questions", effectiveSlug)).catch(() => {});
+    }
+
+    await setDoc(
+      doc(db, "tests", "_catalog_state"),
+      {
+        allBaseDeleted,
+        deletedSlugs: Array.from(deletedSlugs),
+        deletedIds: Array.from(deletedIds),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
   }
 }
 
@@ -435,24 +481,33 @@ export async function bulkDeleteCanonicalTests(items: { id: string; slug?: strin
   syncLocalCache();
 
   if (isFirebaseConfigured && db) {
-    try {
-      await ensureAdminAuthenticated();
+    if (typeof window === "undefined") {
+      const authed = await ensureAdminAuthenticated();
+      if (!authed) {
+        throw new Error("Firebase administrator authentication failed. Cannot bulk delete tests.");
+      }
+    }
 
-      for (const item of items) {
-        if (item.id && item.id !== "_catalog_state") {
-          await deleteDoc(doc(db, "tests", item.id)).catch(() => {});
+    for (const item of items) {
+      if (item.id && item.id !== "_catalog_state") {
+        await deleteDoc(doc(db, "tests", item.id));
+      }
+      const slugLower = (item.slug || item.id).toLowerCase();
+      const bySlugSnap = await getDocs(query(collection(db, "tests"), where("slug", "==", slugLower)));
+      for (const d of bySlugSnap.docs) {
+        if (d.id !== "_catalog_state") {
+          await deleteDoc(d.ref);
         }
       }
-
-      await setDoc(doc(db, "tests", "_catalog_state"), {
-        allBaseDeleted,
-        deletedSlugs: Array.from(deletedSlugs),
-        deletedIds: Array.from(deletedIds),
-        updatedAt: new Date().toISOString(),
-      });
-    } catch (err) {
-      console.warn("[testService] Firestore bulk delete warning:", err);
+      await deleteDoc(doc(db, "test_questions", slugLower)).catch(() => {});
     }
+
+    await setDoc(doc(db, "tests", "_catalog_state"), {
+      allBaseDeleted,
+      deletedSlugs: Array.from(deletedSlugs),
+      deletedIds: Array.from(deletedIds),
+      updatedAt: new Date().toISOString(),
+    });
   }
 
   return count;
@@ -475,15 +530,7 @@ export async function fetchCanonicalQuestionsForTest(
     return questionsRegistry.get(cleanSlug) || [];
   }
 
-  // 2. Check curated static question bank (only if not deleted)
-  if (!deletedSlugs.has(cleanSlug)) {
-    const curated = CURATED_QUESTION_BANK[cleanSlug];
-    if (curated && curated.length > 0) {
-      return curated;
-    }
-  }
-
-  // 3. Check Firestore
+  // 2. Check Firestore first so edited questions override static curated defaults
   if (isFirebaseConfigured && db) {
     try {
       const docRef = doc(db, "test_questions", cleanSlug);
@@ -496,6 +543,14 @@ export async function fetchCanonicalQuestionsForTest(
         }
       }
     } catch {}
+  }
+
+  // 3. Fallback to curated static question bank (only if not deleted)
+  if (!deletedSlugs.has(cleanSlug)) {
+    const curated = CURATED_QUESTION_BANK[cleanSlug];
+    if (curated && curated.length > 0) {
+      return curated;
+    }
   }
 
   return [];

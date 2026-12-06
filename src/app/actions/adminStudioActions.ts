@@ -14,6 +14,7 @@ import {
 } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase/client";
 import { ensureAdminAuthenticated } from "@/lib/firebase/serverAuth";
+import { stripUndefined } from "@/lib/utils";
 import {
   verifyAdminCredentials,
   createAdminSession,
@@ -298,24 +299,31 @@ export async function saveQuestionsForTestAction(
 
     const clean = testSlug.trim().toLowerCase();
 
+    const cleanQuestions = stripUndefined(questions);
+
     if (isFirebaseConfigured && db) {
-      await ensureAdminAuthenticated();
+      const authed = await ensureAdminAuthenticated();
+      if (!authed) {
+        return { success: false, error: "Firebase administrator authentication failed. Cannot save questions." };
+      }
       const docRef = doc(db, "test_questions", clean);
       await setDoc(docRef, {
         slug: clean,
-        questions,
+        questions: cleanQuestions,
         updatedAt: new Date().toISOString(),
       });
     }
 
-    await logAuditEvent("update_test_questions", "test", clean, `Updated ${questions.length} questions for test "${clean}".`);
+    await logAuditEvent("update_test_questions", "test", clean, `Updated ${cleanQuestions.length} questions for test "${clean}".`);
 
     try {
       revalidatePath(`/tests/${clean}/take`);
       revalidatePath(`/tests/${clean}`);
+      revalidatePath(`/admin/tests/${clean}/edit`);
+      revalidatePath("/admin/tests");
     } catch {}
 
-    return { success: true, data: questions };
+    return { success: true, data: cleanQuestions };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { success: false, error: msg };

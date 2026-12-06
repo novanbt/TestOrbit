@@ -47,6 +47,7 @@ export default function EditTestPage({ params }: { params: Promise<{ slug: strin
   const [description, setDescription] = useState("");
   const [targetAudience, setTargetAudience] = useState("");
   const [published, setPublished] = useState(true);
+  const [createdAt, setCreatedAt] = useState("");
   const [topics, setTopics] = useState<string[]>([]);
   const [topicInput, setTopicInput] = useState("");
   const [expectations, setExpectations] = useState<string[]>([
@@ -76,6 +77,7 @@ export default function EditTestPage({ params }: { params: Promise<{ slug: strin
           setDescription(found.description || "");
           setTargetAudience(found.targetAudience || "");
           setPublished(found.published);
+          setCreatedAt(found.createdAt || new Date().toISOString());
           const loadedTopics = Array.isArray(found.topics) ? found.topics : [];
           setTopics(loadedTopics);
           setTopicInput(loadedTopics.join(", "));
@@ -186,7 +188,7 @@ export default function EditTestPage({ params }: { params: Promise<{ slug: strin
       title: title.trim(),
       categoryId,
       categoryName: catObj?.name || "Competitive Exams",
-      targetAudience: targetAudience.trim() || undefined,
+      ...(targetAudience.trim() ? { targetAudience: targetAudience.trim() } : {}),
       description: description.trim() || "Standardized curriculum assessment.",
       questionCount: questions.length,
       durationMinutes,
@@ -203,7 +205,7 @@ export default function EditTestPage({ params }: { params: Promise<{ slug: strin
               "Standard CBT evaluation. Each correct response carries designated marks; negative marking applies as configured.",
             ],
       published: effectivePublished,
-      createdAt: new Date().toISOString(),
+      createdAt: createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
@@ -215,11 +217,20 @@ export default function EditTestPage({ params }: { params: Promise<{ slug: strin
         return;
       }
 
-      await saveQuestionsForTestAction(updatedTest.slug, questions);
+      const resQuestions = await saveQuestionsForTestAction(updatedTest.slug, questions);
+      if (!resQuestions.success) {
+        setErrorMsg(resQuestions.error || "Test metadata saved, but failed to update questions.");
+        setSaving(false);
+        return;
+      }
 
       setPublished(effectivePublished);
       setSuccessMsg("Test and question bank updated successfully!");
       setSaving(false);
+      router.refresh();
+      if (updatedTest.slug !== routeSlug) {
+        router.replace(`/admin/tests/${updatedTest.slug}/edit`);
+      }
       setTimeout(() => setSuccessMsg(null), 3000);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);

@@ -29,3 +29,23 @@ export function formatDuration(minutes: number): string {
   }
   return `${hours}h ${remainingMinutes}m`;
 }
+
+/**
+ * Recursively strips `undefined` properties from objects/arrays before writing to Firestore.
+ * Firestore rejects documents containing `undefined` field values.
+ */
+export function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === "object") {
+    const result: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (val !== undefined) {
+        result[key] = stripUndefined(val);
+      }
+    }
+    return result as T;
+  }
+  return value;
+}

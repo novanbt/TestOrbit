@@ -24,6 +24,13 @@ import {
   getUserEnrolledBundles,
   getUserOwnershipData,
 } from "../src/lib/data/entitlementService";
+import {
+  saveCanonicalTest,
+  getCanonicalTestBySlug,
+  getAllCanonicalTests,
+  deleteCanonicalTest,
+} from "../src/lib/data/testService";
+import { stripUndefined } from "../src/lib/utils";
 
 describe("TestOrbit Full Data Architecture & Backend Lifecycle Tests", () => {
   test("1. Category Lifecycle (Fetch, Save, Delete)", async () => {
@@ -230,5 +237,64 @@ describe("TestOrbit Full Data Architecture & Backend Lifecycle Tests", () => {
 
     const isEntitled = await isUserEntitledToTest(userId, "class-10-physics-full-syllabus-mock-test");
     assert.equal(isEntitled, true, "User Irene should be entitled to the test");
+  });
+
+  test("7. Mock Test Create, Edit (including Slug Rename), Sanitization & Delete Lifecycle", async () => {
+    const sanitized = stripUndefined({
+      title: "Sample",
+      targetAudience: undefined,
+      nested: { a: 1, b: undefined },
+      arr: [{ x: 1, y: undefined }],
+    });
+    assert.equal("targetAudience" in sanitized, false, "Should strip top-level undefined");
+    assert.equal("b" in sanitized.nested, false, "Should strip nested undefined");
+    assert.equal("y" in sanitized.arr[0], false, "Should strip array item undefined");
+
+    const created = await saveCanonicalTest({
+      id: "test-crud-lifecycle-001",
+      slug: "crud-lifecycle-test",
+      title: "CRUD Lifecycle Test",
+      categoryId: "cat-competitive",
+      categoryName: "Competitive Exams",
+      targetAudience: undefined,
+      description: "Initial description",
+      questionCount: 1,
+      durationMinutes: 30,
+      maxMarks: 10,
+      difficulty: "Beginner",
+      language: "English",
+      priceInPaise: 0,
+      isFree: true,
+      topics: ["Topic A"],
+      expectations: ["Expectation 1"],
+      published: true,
+      createdAt: new Date().toISOString(),
+    });
+
+    assert.equal("targetAudience" in created, false, "Saved test should omit undefined targetAudience");
+    assert.ok(getCanonicalTestBySlug("crud-lifecycle-test", false), "Created test should be retrievable");
+
+    // Edit title and rename slug
+    await saveCanonicalTest({
+      ...created,
+      slug: "crud-lifecycle-test-v2",
+      title: "CRUD Lifecycle Test Updated",
+    });
+
+    assert.equal(
+      getCanonicalTestBySlug("crud-lifecycle-test", false),
+      undefined,
+      "Old slug should be removed after rename"
+    );
+    const updated = getCanonicalTestBySlug("crud-lifecycle-test-v2", false);
+    assert.equal(updated?.title, "CRUD Lifecycle Test Updated");
+
+    // Delete and verify removal
+    await deleteCanonicalTest("test-crud-lifecycle-001", "crud-lifecycle-test-v2");
+    assert.equal(getCanonicalTestBySlug("crud-lifecycle-test-v2", false), undefined);
+    assert.ok(
+      !getAllCanonicalTests().some((t) => t.id === "test-crud-lifecycle-001"),
+      "Deleted test should not appear in canonical list"
+    );
   });
 });

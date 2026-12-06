@@ -172,7 +172,7 @@ export default function CreateTestPage() {
       title: title.trim(),
       categoryId,
       categoryName: catObj?.name || "Competitive Exams",
-      targetAudience: targetAudience.trim() || undefined,
+      ...(targetAudience.trim() ? { targetAudience: targetAudience.trim() } : {}),
       description: description.trim() || "Standardized curriculum assessment.",
       questionCount: questions.length,
       durationMinutes,
@@ -202,9 +202,15 @@ export default function CreateTestPage() {
       }
 
       // Save questions to test_questions
-      await saveQuestionsForTestAction(newTest.slug, questions);
+      const resQuestions = await saveQuestionsForTestAction(newTest.slug, questions);
+      if (!resQuestions.success) {
+        setErrorMsg(resQuestions.error || "Test metadata saved, but failed to save questions.");
+        setSaving(false);
+        return;
+      }
 
       router.push("/admin/tests");
+      router.refresh();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMsg(msg);
