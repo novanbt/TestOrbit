@@ -24,7 +24,9 @@ export interface MarketplaceItem {
   language?: string;
   includedTestsCount?: number;
   isFeatured?: boolean;
+  topics?: string[];
   createdAt: string;
+  updatedAt?: string;
 }
 
 export function mapTestsToMarketplaceItems(tests: MockTest[]): MarketplaceItem[] {
@@ -37,6 +39,7 @@ export function mapTestsToMarketplaceItems(tests: MockTest[]): MarketplaceItem[]
     categoryName: t.categoryName,
     targetAudience: t.targetAudience || "",
     tags: t.tags || [],
+    topics: t.topics || [],
     description: t.description,
     priceInPaise: t.priceInPaise,
     isFree: t.isFree || t.priceInPaise === 0,
@@ -47,6 +50,7 @@ export function mapTestsToMarketplaceItems(tests: MockTest[]): MarketplaceItem[]
     language: t.language,
     isFeatured: t.isFeatured,
     createdAt: t.createdAt,
+    updatedAt: t.updatedAt,
   }));
 }
 
@@ -72,6 +76,7 @@ export function getAllMarketplaceItems(testsList?: MockTest[], seriesList?: Test
     isFree: s.priceInPaise === 0,
     includedTestsCount: s.includedTestsCount,
     createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
   }));
 
   return [...tests, ...series];
@@ -120,20 +125,28 @@ export function filterMarketplaceItems(
     }
   }
 
-  // 5. Search Query (Matches title, description, category, tags, and audience)
+  // 5. Search Query (Matches all space-separated tokens across title, description, category, tags, topics, and audience)
   if (filters.searchQuery && filters.searchQuery.trim().length > 0) {
     const rawQ = filters.searchQuery.toLowerCase().trim();
     const cleanQ = rawQ.replace(/^#/, "");
+    const tokens = cleanQ
+      .split(/\s+/)
+      .map((t) => t.replace(/^#/, "").trim())
+      .filter(Boolean);
+
     items = items.filter((i) => {
-      const matchTitle = (i.title || "").toLowerCase().includes(rawQ) || (i.title || "").toLowerCase().includes(cleanQ);
-      const matchDesc = (i.description || "").toLowerCase().includes(rawQ) || (i.description || "").toLowerCase().includes(cleanQ);
-      const matchCat = (i.categoryName || "").toLowerCase().includes(rawQ) || (i.categoryName || "").toLowerCase().includes(cleanQ);
-      const matchAudience = (i.targetAudience || "").toLowerCase().includes(rawQ) || (i.targetAudience || "").toLowerCase().includes(cleanQ);
-      const matchTags = Array.isArray(i.tags) && i.tags.some((t) => {
-        const lowerT = (t || "").toLowerCase();
-        return lowerT.includes(cleanQ) || lowerT.includes(rawQ);
-      });
-      return matchTitle || matchDesc || matchCat || matchAudience || matchTags;
+      const searchable = [
+        i.title || "",
+        i.description || "",
+        i.categoryName || "",
+        i.targetAudience || "",
+        ...(Array.isArray(i.tags) ? i.tags : []),
+        ...(Array.isArray(i.topics) ? i.topics : []),
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      return tokens.every((token) => searchable.includes(token));
     });
   }
 
@@ -145,7 +158,11 @@ export function filterMarketplaceItems(
   } else if (filters.sortBy === "duration") {
     items.sort((a, b) => (b.durationMinutes || 0) - (a.durationMinutes || 0));
   } else if (filters.sortBy === "newest") {
-    items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    items.sort(
+      (a, b) =>
+        new Date(b.updatedAt || b.createdAt).getTime() -
+        new Date(a.updatedAt || a.createdAt).getTime()
+    );
   }
 
   return items;
