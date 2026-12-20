@@ -120,9 +120,9 @@ export function TestSeriesCard({ series, isOwned = false }: TestSeriesCardProps)
               <span className="text-base font-extrabold text-slate-900">
                 {formatPriceInRupees(series.priceInPaise)}
               </span>
-              {series.originalPriceInPaise && series.originalPriceInPaise > series.priceInPaise && (
+              {(series.originalPriceInPaise ?? 0) > series.priceInPaise && (
                 <span className="text-xs text-slate-400 line-through">
-                  {formatPriceInRupees(series.originalPriceInPaise)}
+                  {formatPriceInRupees(series.originalPriceInPaise!)}
                 </span>
               )}
             </div>
