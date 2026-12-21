@@ -228,7 +228,7 @@ const sci10Ch1Topic2 = buildSeedEntry(
       "Displacement Reactions",
       "Double Displacement & Precipitation",
     ],
-    tags: ["Class 10", "Science", "Chapter 1", "Types of Reactions", "Topic Test"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 1", "Types of Reactions", "Topic Test"],
   },
   [
     {
@@ -445,7 +445,7 @@ const sci10Ch1Topic3 = buildSeedEntry(
       "Corrosion in Everyday Life",
       "Rancidity & Prevention",
     ],
-    tags: ["Class 10", "Science", "Chapter 1", "Redox", "Corrosion", "Rancidity"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 1", "Redox", "Corrosion", "Rancidity"],
   },
   [
     {
@@ -637,7 +637,7 @@ const sci10Ch1Chapter = buildSeedEntry(
       "Redox Reactions",
       "Corrosion & Rancidity",
     ],
-    tags: ["Class 10", "Science", "Chapter 1", "Chapter Test", "Chemical Reactions"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 1", "Chapter Test", "Chemical Reactions"],
   },
   [
     {

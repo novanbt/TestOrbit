@@ -16,7 +16,7 @@ const sci10Ch2Topic1 = buildSeedEntry(
       "Neutralisation Reaction",
       "Metallic & Non-metallic Oxides",
     ],
-    tags: ["Class 10", "Science", "Chapter 2", "Acids and Bases", "Indicators", "Topic Test"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 2", "Acids and Bases", "Indicators", "Topic Test"],
   },
   [
     {
@@ -228,7 +228,7 @@ const sci10Ch2Topic2 = buildSeedEntry(
       "Importance of pH in Everyday Life",
       "Naturally Occurring Acids (Table 2.3)",
     ],
-    tags: ["Class 10", "Science", "Chapter 2", "pH Scale", "Everyday pH", "Topic Test"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 2", "pH Scale", "Everyday pH", "Topic Test"],
   },
   [
     {
@@ -435,7 +435,7 @@ const sci10Ch2Topic3 = buildSeedEntry(
       "Washing Soda & Uses",
       "Water of Crystallisation & Plaster of Paris",
     ],
-    tags: ["Class 10", "Science", "Chapter 2", "Salts", "Chlor-Alkali", "Plaster of Paris"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 2", "Salts", "Chlor-Alkali", "Plaster of Paris"],
   },
   [
     {
@@ -647,7 +647,7 @@ const sci10Ch2Chapter = buildSeedEntry(
       "Salts & Chlor-Alkali",
       "Water of Crystallisation",
     ],
-    tags: ["Class 10", "Science", "Chapter 2", "Chapter Test", "Acids Bases Salts"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 2", "Chapter Test", "Acids Bases Salts"],
   },
   [
     {

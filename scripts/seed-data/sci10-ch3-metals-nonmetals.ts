@@ -16,7 +16,7 @@ const sci10Ch3Topic1 = buildSeedEntry(
       "Reaction with Water (Cold, Hot, Steam)",
       "Reaction with Acids & Aqua Regia",
     ],
-    tags: ["Class 10", "Science", "Chapter 3", "Metals", "Non-metals", "Topic Test"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 3", "Metals", "Non-metals", "Topic Test"],
   },
   [
     {
@@ -213,7 +213,7 @@ const sci10Ch3Topic2 = buildSeedEntry(
       "Properties of Ionic Compounds",
       "Conduction in Solid vs Molten/Aqueous State",
     ],
-    tags: ["Class 10", "Science", "Chapter 3", "Reactivity Series", "Ionic Compounds", "Topic Test"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 3", "Reactivity Series", "Ionic Compounds", "Topic Test"],
   },
   [
     {
@@ -420,7 +420,7 @@ const sci10Ch3Topic3 = buildSeedEntry(
       "Corrosion & Rusting Conditions",
       "Prevention of Corrosion & Alloys",
     ],
-    tags: ["Class 10", "Science", "Chapter 3", "Metallurgy", "Corrosion", "Alloys"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 3", "Metallurgy", "Corrosion", "Alloys"],
   },
   [
     {
@@ -627,7 +627,7 @@ const sci10Ch3Chapter = buildSeedEntry(
       "Metallurgy & Refining",
       "Corrosion & Alloys",
     ],
-    tags: ["Class 10", "Science", "Chapter 3", "Chapter Test", "Metals Non-metals"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 3", "Chapter Test", "Metals Non-metals"],
   },
   [
     {

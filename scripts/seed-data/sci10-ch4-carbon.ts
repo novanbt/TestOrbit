@@ -16,7 +16,7 @@ const sci10Ch4Topic1 = buildSeedEntry(
       "Catenation & Tetravalency",
       "Wöhler & Organic Compounds",
     ],
-    tags: ["Class 10", "Science", "Chapter 4", "Covalent Bond", "Allotropes", "Topic Test"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 4", "Covalent Bond", "Allotropes", "Topic Test"],
   },
   [
     {
@@ -228,7 +228,7 @@ const sci10Ch4Topic2 = buildSeedEntry(
       "Homologous Series",
       "IUPAC Nomenclature",
     ],
-    tags: ["Class 10", "Science", "Chapter 4", "Hydrocarbons", "Homologous Series", "IUPAC"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 4", "Hydrocarbons", "Homologous Series", "IUPAC"],
   },
   [
     {
@@ -420,7 +420,7 @@ const sci10Ch4Topic3 = buildSeedEntry(
       "Ethanoic Acid, Esterification & Saponification",
       "Soaps, Micelles & Detergents",
     ],
-    tags: ["Class 10", "Science", "Chapter 4", "Ethanol", "Ethanoic Acid", "Soaps"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 4", "Ethanol", "Ethanoic Acid", "Soaps"],
   },
   [
     {
@@ -627,7 +627,7 @@ const sci10Ch4Chapter = buildSeedEntry(
       "Chemical Properties",
       "Ethanol, Ethanoic Acid & Soaps",
     ],
-    tags: ["Class 10", "Science", "Chapter 4", "Chapter Test", "Carbon Compounds"],
+    tags: ["Class 10", "Science", "Chemistry", "Chapter 4", "Chapter Test", "Carbon Compounds"],
   },
   [
     {

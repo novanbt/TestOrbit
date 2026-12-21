@@ -33,7 +33,8 @@ async function main() {
       throw new Error(`Mismatch for ${test.slug}: questionCount=${test.questionCount} vs ${questions.length}`);
     }
 
-    await saveCanonicalTest(test);
+    const now = new Date().toISOString();
+    await saveCanonicalTest({ ...test, updatedAt: now });
 
     const qRef = doc(db, "test_questions", test.slug);
     await setDoc(
