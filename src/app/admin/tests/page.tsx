@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { Suspense, useState, useEffect, useMemo } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Search,
   PlusCircle,
@@ -25,10 +26,18 @@ import { saveMockTestAction, deleteMockTestAction, bulkDeleteMockTestsAction } f
 import { MockTest } from "@/types";
 import { CATEGORIES } from "@/data/categories";
 
-export default function AllTestsPage() {
+function AllTestsPageContent() {
+  const searchParams = useSearchParams();
   const [tests, setTests] = useState<MockTest[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") || "");
+
+  useEffect(() => {
+    const q = searchParams.get("q");
+    if (q !== null) {
+      setSearchQuery(q);
+    }
+  }, [searchParams]);
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "published" | "draft">("all");
   const [priceFilter, setPriceFilter] = useState<"all" | "free" | "paid">("all");
@@ -62,15 +71,25 @@ export default function AllTestsPage() {
     setTimeout(() => setFeedbackMessage(null), 3500);
   };
 
-  // Filtered Tests
+  // Filtered & Sorted Tests (Newest First)
   const filteredTests = useMemo(() => {
-    return tests.filter((t) => {
+    const filtered = tests.filter((t) => {
       if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesTitle = t.title.toLowerCase().includes(q);
-        const matchesSlug = t.slug.toLowerCase().includes(q);
-        const matchesCat = t.categoryName?.toLowerCase().includes(q);
-        if (!matchesTitle && !matchesSlug && !matchesCat) return false;
+        const tokens = searchQuery
+          .toLowerCase()
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean);
+        const searchable = [
+          t.title || "",
+          t.slug || "",
+          t.categoryName || "",
+          ...(Array.isArray(t.tags) ? t.tags : []),
+          ...(Array.isArray(t.topics) ? t.topics : []),
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!tokens.every((token) => searchable.includes(token))) return false;
       }
       if (categoryFilter !== "all" && t.categoryId !== categoryFilter) {
         return false;
@@ -81,6 +100,11 @@ export default function AllTestsPage() {
       if (priceFilter === "paid" && (t.isFree || t.priceInPaise === 0)) return false;
       return true;
     });
+    return [...filtered].sort(
+      (a, b) =>
+        new Date(b.updatedAt || b.createdAt).getTime() -
+        new Date(a.updatedAt || a.createdAt).getTime()
+    );
   }, [tests, searchQuery, categoryFilter, statusFilter, priceFilter]);
 
   // Toggle Publish / Unpublish
@@ -604,5 +628,13 @@ export default function AllTestsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function AllTestsPage() {
+  return (
+    <Suspense fallback={<div className="p-8 text-sm text-slate-500">Loading tests...</div>}>
+      <AllTestsPageContent />
+    </Suspense>
   );
 }
