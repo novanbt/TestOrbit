@@ -287,39 +287,6 @@ export default function ExploreClient({ initialTests, initialSeries }: ExploreCl
             </div>
           </div>
 
-          {/* Quick Class / Subject Filter */}
-          <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 block">
-              Class &amp; Subject
-            </label>
-            <div className="flex flex-col space-y-1">
-              {[
-                { label: "All Subjects", q: "" },
-                { label: "Class 10 Chemistry", q: "Class 10 Chemistry" },
-                { label: "Class 12 Chemistry", q: "Class 12 Chemistry" },
-                { label: "Class 12 Accountancy", q: "Class 12 Accountancy" },
-              ].map((sub) => {
-                const active =
-                  sub.q === ""
-                    ? searchQuery.trim() === ""
-                    : searchQuery.trim().toLowerCase() === sub.q.toLowerCase();
-                return (
-                  <button
-                    key={sub.label}
-                    onClick={() => setSearchQuery(sub.q)}
-                    className={`text-left text-xs px-2.5 py-1.5 rounded-md transition-colors ${
-                      active
-                        ? "bg-indigo-600 text-white font-medium shadow-xs"
-                        : "text-slate-700 hover:bg-slate-200/70"
-                    }`}
-                  >
-                    {sub.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {/* Category Filter */}
           <div className="space-y-2">
             <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 block">
