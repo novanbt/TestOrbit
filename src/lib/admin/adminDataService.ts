@@ -26,6 +26,83 @@ import { getAllCanonicalBundles } from "@/lib/data/bundleService";
 import { getCategories } from "@/data/categories";
 import { CURATED_QUESTION_BANK } from "@/data/question-bank";
 
+export interface LearnerRecord {
+  id: string;
+  name?: string;
+  email: string;
+  createdAt?: string;
+  targetExam?: string;
+  totalAttempts?: number;
+  avgAccuracy?: number;
+}
+
+/**
+ * Normalizes and deduplicates raw Firestore `users` documents into canonical learner records,
+ * excluding admin accounts and entries without a valid email.
+ */
+export function dedupeLearnerDocs(
+  docs: Array<{ id: string; data: Record<string, unknown> }>
+): LearnerRecord[] {
+  const map = new Map<string, LearnerRecord>();
+
+  for (const { id, data } of docs) {
+    const rawEmail = typeof data.email === "string" ? data.email : "";
+    const email = rawEmail.trim().toLowerCase();
+    if (!email || email === "testorbit@ellipse.com" || data.role === "admin") {
+      continue;
+    }
+
+    const totalAttempts = typeof data.totalAttempts === "number" ? data.totalAttempts : 0;
+    const avgAccuracy = typeof data.avgAccuracy === "number" ? data.avgAccuracy : 0;
+    const name =
+      (typeof data.name === "string" && data.name) ||
+      (typeof data.displayName === "string" && data.displayName) ||
+      email.split("@")[0] ||
+      "Learner";
+    const createdAt =
+      typeof data.createdAt === "string" ? data.createdAt : new Date().toISOString();
+    const targetExam =
+      typeof data.targetExam === "string" && data.targetExam
+        ? data.targetExam
+        : "JEE Main & Advanced 2026";
+
+    const existing = map.get(email);
+    if (!existing) {
+      map.set(email, {
+        id,
+        name,
+        email: rawEmail.trim() || email,
+        createdAt,
+        targetExam,
+        totalAttempts,
+        avgAccuracy,
+      });
+    } else if (totalAttempts > (existing.totalAttempts || 0)) {
+      existing.totalAttempts = totalAttempts;
+      existing.avgAccuracy = avgAccuracy;
+      if (typeof data.name === "string" && data.name) existing.name = data.name;
+      if (typeof data.targetExam === "string" && data.targetExam) {
+        existing.targetExam = data.targetExam;
+      }
+      existing.id = id;
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+/**
+ * Fetches and returns the canonical, deduplicated list of registered learner accounts.
+ */
+export async function getCanonicalLearners(): Promise<LearnerRecord[]> {
+  if (!isFirebaseConfigured || !db) return [];
+  await ensureAdminAuthenticated();
+  const snap = await getDocs(collection(db, "users"));
+  return dedupeLearnerDocs(
+    snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+  );
+}
+
 /**
  * -------------------------------------------------------------
  * 1. DASHBOARD METRICS CALCULATION
@@ -49,19 +126,13 @@ export async function getStudioDashboardMetrics(): Promise<AdminDashboardMetrics
   if (isFirebaseConfigured && db) {
     try {
       await ensureAdminAuthenticated();
-      // 1. Learners count (exclude admin to display actual registered candidate accounts)
+      // 1. Learners count (deduplicated & excluding admin, matching Learner Directory)
       const usersSnap = await getDocs(collection(db, "users"));
       if (!usersSnap.empty) {
-        usersSnap.forEach((d) => {
-          const data = d.data();
-          if (
-            data.email !== "testorbit@ellipse.com" &&
-            data.role !== "admin" &&
-            (data.email || data.name)
-          ) {
-            totalLearners++;
-          }
-        });
+        const learners = dedupeLearnerDocs(
+          usersSnap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+        );
+        totalLearners = learners.length;
       }
 
       // 2. Orders & Sales

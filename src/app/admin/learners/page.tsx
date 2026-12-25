@@ -6,6 +6,7 @@ import { StudioBadge, StudioEmptyState } from "@/components/admin/StudioUI";
 import { collection, getDocs } from "firebase/firestore";
 import { db, isFirebaseConfigured } from "@/lib/firebase/client";
 import { getLearnersAction, LearnerRecord } from "@/app/actions/adminStudioActions";
+import { dedupeLearnerDocs } from "@/lib/admin/adminDataService";
 
 export default function LearnersAdminPage() {
   const [learners, setLearners] = useState<LearnerRecord[]>([]);
@@ -25,44 +26,16 @@ export default function LearnersAdminPage() {
         console.warn("Failed to load learners via action, fallback to client:", e);
       }
 
-      const map = new Map<string, LearnerRecord>();
       if (isFirebaseConfigured && db) {
         try {
           const snap = await getDocs(collection(db, "users"));
-          snap.forEach((d) => {
-            const data = d.data();
-            const email = (data.email || "").trim().toLowerCase();
-            if (
-              email &&
-              email !== "testorbit@ellipse.com" &&
-              data.role !== "admin"
-            ) {
-              const totalAttempts = typeof data.totalAttempts === "number" ? data.totalAttempts : 0;
-              const avgAccuracy = typeof data.avgAccuracy === "number" ? data.avgAccuracy : 0;
-              const existing = map.get(email);
-
-              if (!existing) {
-                map.set(email, {
-                  id: d.id,
-                  name: data.name || data.displayName || email.split("@")[0] || "Learner",
-                  email: data.email || email,
-                  createdAt: data.createdAt || new Date().toISOString(),
-                  targetExam: data.targetExam || "JEE Main & Advanced 2026",
-                  totalAttempts,
-                  avgAccuracy,
-                });
-              } else if (totalAttempts > (existing.totalAttempts || 0)) {
-                existing.totalAttempts = totalAttempts;
-                existing.avgAccuracy = avgAccuracy;
-                if (data.name) existing.name = data.name;
-                if (data.targetExam) existing.targetExam = data.targetExam;
-                existing.id = d.id;
-              }
-            }
-          });
+          setLearners(
+            dedupeLearnerDocs(
+              snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }))
+            )
+          );
         } catch {}
       }
-      setLearners(Array.from(map.values()));
       setLoading(false);
     }
     loadLearners();

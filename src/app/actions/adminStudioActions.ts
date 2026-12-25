@@ -39,18 +39,14 @@ import { saveCanonicalTest, deleteCanonicalTest, bulkDeleteCanonicalTests } from
 import { saveCanonicalBundle, deleteCanonicalBundle } from "@/lib/data/bundleService";
 import { saveCanonicalCategory, deleteCanonicalCategory } from "@/lib/data/categoryService";
 import { saveCanonicalSubject, deleteCanonicalSubject, SubjectTaxonomy } from "@/lib/data/taxonomyService";
-import { getStudioDashboardMetrics } from "@/lib/admin/adminDataService";
+import {
+  getStudioDashboardMetrics,
+  getCanonicalLearners,
+  type LearnerRecord,
+} from "@/lib/admin/adminDataService";
 import { StoredAttempt } from "@/lib/firebase/firestoreService";
 
-export interface LearnerRecord {
-  id: string;
-  name?: string;
-  email: string;
-  createdAt?: string;
-  targetExam?: string;
-  totalAttempts?: number;
-  avgAccuracy?: number;
-}
+export type { LearnerRecord };
 
 export interface ServerActionResponse<T = unknown> {
   success: boolean;
@@ -888,48 +884,7 @@ export async function getLearnersAction(): Promise<ServerActionResponse<LearnerR
       return { success: false, error: "Unauthorized: Administrator session required." };
     }
 
-    await ensureAdminAuthenticated();
-    const map = new Map<string, LearnerRecord>();
-
-    if (isFirebaseConfigured && db) {
-      const snap = await getDocs(collection(db, "users"));
-      snap.forEach((d) => {
-        const data = d.data();
-        const email = (data.email || "").trim().toLowerCase();
-        if (
-          email &&
-          email !== "testorbit@ellipse.com" &&
-          data.role !== "admin"
-        ) {
-          const totalAttempts = typeof data.totalAttempts === "number" ? data.totalAttempts : 0;
-          const avgAccuracy = typeof data.avgAccuracy === "number" ? data.avgAccuracy : 0;
-          const existing = map.get(email);
-
-          if (!existing) {
-            map.set(email, {
-              id: d.id,
-              name: data.name || data.displayName || email.split("@")[0] || "Learner",
-              email: data.email || email,
-              createdAt: data.createdAt || new Date().toISOString(),
-              targetExam: data.targetExam || "JEE Main & Advanced 2026",
-              totalAttempts,
-              avgAccuracy,
-            });
-          } else {
-            // Keep the record with attempts or higher stats
-            if (totalAttempts > (existing.totalAttempts || 0)) {
-              existing.totalAttempts = totalAttempts;
-              existing.avgAccuracy = avgAccuracy;
-              if (data.name) existing.name = data.name;
-              if (data.targetExam) existing.targetExam = data.targetExam;
-              existing.id = d.id;
-            }
-          }
-        }
-      });
-    }
-
-    const list = Array.from(map.values());
+    const list = await getCanonicalLearners();
     return { success: true, data: list };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
